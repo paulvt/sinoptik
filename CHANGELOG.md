@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.17] - 2026-12-19
+
+### Changed
+
+* Updated to Rocket 0.6.0-rc.1
+
+### Security
+
+* Updated dependencies; fixes security advisories:
+  - [RUSTSEC-2026-0346](https://rustsec.org/advisories/RUSTSEC-2026-0346)
+  - [RUSTSEC-2026-0347](https://rustsec.org/advisories/RUSTSEC-2026-0347)
+  - [RUSTSEC-2026-0348](https://rustsec.org/advisories/RUSTSEC-2026-0348)
+  - [RUSTSEC-2026-0349](https://rustsec.org/advisories/RUSTSEC-2026-0349)
+  - [RUSTSEC-2026-0382](https://rustsec.org/advisories/RUSTSEC-2026-0382)
+  - [RUSTSEC-2026-0383](https://rustsec.org/advisories/RUSTSEC-2026-0383)
+  - [RUSTSEC-2026-0386](https://rustsec.org/advisories/RUSTSEC-2026-0386)
+  - [RUSTSEC-2026-0418](https://rustsec.org/advisories/RUSTSEC-2026-0418)
+  - [RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486)
+  - [RUSTSEC-2026-0523](https://rustsec.org/advisories/RUSTSEC-2026-0523)
+  - [RUSTSEC-2026-0524](https://rustsec.org/advisories/RUSTSEC-2026-0524)
+  - [RUSTSEC-2026-0538](https://rustsec.org/advisories/RUSTSEC-2026-0538)
+  - [RUSTSEC-2026-0544](https://rustsec.org/advisories/RUSTSEC-2026-0544)
+  - [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592)
+  - [RUSTSEC-2026-0594](https://rustsec.org/advisories/RUSTSEC-2026-0594)
+  - [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649)
+  - [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)
+  - [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659)
+
 ## [0.2.16] - 2026-03-14
 
 ### Changed
@@ -251,6 +279,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Initial release.
 
 [Unreleased]: https://git.luon.net/paul/sinoptik/compare/v0.2.16...HEAD
+[0.2.17]: https://git.luon.net/paul/sinoptik/compare/v0.2.16...v0.2.17
 [0.2.16]: https://git.luon.net/paul/sinoptik/compare/v0.2.15...v0.2.16
 [0.2.15]: https://git.luon.net/paul/sinoptik/compare/v0.2.14...v0.2.15
 [0.2.14]: https://git.luon.net/paul/sinoptik/compare/v0.2.13...v0.2.14
