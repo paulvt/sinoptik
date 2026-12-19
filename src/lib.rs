@@ -22,6 +22,7 @@ use rocket::http::Status;
 use rocket::response::Responder;
 use rocket::serde::json::Json;
 use rocket::serde::Serialize;
+use rocket::trace::{info, warn};
 use rocket::{get, routes, Build, Request, Rocket, State};
 
 use self::forecast::{forecast, Forecast, Metric};
@@ -71,7 +72,7 @@ pub(crate) enum Error {
 
 impl<'r, 'o: 'r> Responder<'r, 'o> for Error {
     fn respond_to(self, _request: &'r Request<'_>) -> rocket::response::Result<'o> {
-        eprintln!("💥 Encountered error during request: {self}");
+        warn!("💥 Encountered error during request: {self}");
 
         let status = match self {
             Error::NoPositionFound => Status::NotFound,
@@ -219,9 +220,10 @@ fn rocket(maps_handle: MapsHandle) -> Rocket<Build> {
                 let version = env!("CARGO_PKG_VERSION");
                 let git_sha = &env!("VERGEN_GIT_SHA")[0..7];
 
-                println!("🌁 Started {name} v{version} (git @{git_sha})");
+                info!("🌁 Started {name} v{version} (git @{git_sha})");
             })
         }))
+        .attach(AdHoc::uri_normalizer())
 }
 
 /// Sets up Rocket and the maps cache refresher task.

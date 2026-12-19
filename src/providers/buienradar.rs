@@ -10,6 +10,7 @@ use chrono_tz::{Europe, Tz};
 use csv::ReaderBuilder;
 use reqwest::Url;
 use rocket::serde::{Deserialize, Serialize};
+use rocket::trace::info;
 
 use crate::maps::MapsHandle;
 use crate::position::Position;
@@ -141,7 +142,7 @@ async fn get_precipitation(position: Position) -> Result<Vec<Item>> {
         .append_pair("lat", &position.lat_as_str(2))
         .append_pair("lon", &position.lon_as_str(2));
 
-    println!("▶️  Retrieving Buienradar data from: {url}");
+    info!("▶️  Retrieving Buienradar data from: {url}");
     let response = reqwest::get(url).await?;
     let output = response.error_for_status()?.text().await?;
 

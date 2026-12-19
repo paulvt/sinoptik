@@ -7,6 +7,7 @@ use chrono::serde::ts_seconds;
 use chrono::{DateTime, Utc};
 use reqwest::Url;
 use rocket::serde::{Deserialize, Serialize};
+use rocket::trace::info;
 
 use crate::position::Position;
 use crate::{Error, Metric, Result};
@@ -69,7 +70,7 @@ pub(crate) async fn get(position: Position, metric: Metric) -> Result<Vec<Item>>
         .append_pair("latitude", &position.lat_as_str(5))
         .append_pair("longitude", &position.lon_as_str(5));
 
-    println!("▶️  Retrieving Luchtmeetnet data from: {url}");
+    info!("▶️  Retrieving Luchtmeetnet data from: {url}");
     let response = reqwest::get(url).await?;
     let root: Container = response.error_for_status()?.json().await?;
 

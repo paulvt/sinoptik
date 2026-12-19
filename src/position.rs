@@ -7,7 +7,7 @@ use std::hash::Hash;
 
 use cached::macros::cached;
 use geocoding::{Forward, Openstreetmap, Point};
-use rocket::tokio;
+use rocket::{tokio, trace::info};
 
 use crate::{Error, Result};
 
@@ -103,7 +103,7 @@ impl Eq for Position {}
 /// Note that only the 100 least recently used addresses will be cached.
 #[cached(max_size = 100)]
 pub(crate) async fn resolve_address(address: String) -> Result<Position> {
-    println!("🌍 Geocoding the position of the address: {address}");
+    info!("🌍 Geocoding the position of the address: {address}");
     tokio::task::spawn_blocking(move || {
         let osm = Openstreetmap::new();
         let points: Vec<Point<f64>> = osm.forward(&address)?;
