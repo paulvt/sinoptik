@@ -3,8 +3,7 @@
 //! For more information about Luchtmeetnet, see: <https://www.luchtmeetnet.nl/contact>.
 
 use cached::macros::cached;
-use chrono::serde::ts_seconds;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use reqwest::Url;
 use rocket::serde::{Deserialize, Serialize};
 use rocket::trace::info;
@@ -31,9 +30,10 @@ pub(crate) struct Item {
     /// The time(stamp) of the forecast.
     #[serde(
         rename(deserialize = "timestamp_measured"),
-        serialize_with = "ts_seconds::serialize"
+        serialize_with = "jiff::fmt::serde::timestamp::second::required::serialize",
+        deserialize_with = "deserialize_rfc3339"
     )]
-    pub(crate) time: DateTime<Utc>,
+    pub(crate) time: Timestamp,
 
     /// The forecasted value.
     ///
@@ -41,9 +41,17 @@ pub(crate) struct Item {
     pub(crate) value: f32,
 }
 
+fn deserialize_rfc3339<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
+where
+    D: rocket::serde::Deserializer<'de>,
+{
+    let value = String::deserialize(deserializer)?;
+    value.parse().map_err(rocket::serde::de::Error::custom)
+}
+
 impl Item {
     #[cfg(test)]
-    pub(crate) fn new(time: DateTime<Utc>, value: f32) -> Self {
+    pub(crate) fn new(time: Timestamp, value: f32) -> Self {
         Self { time, value }
     }
 }
@@ -75,7 +83,7 @@ pub(crate) async fn get(position: Position, metric: Metric) -> Result<Vec<Item>>
     let root: Container = response.error_for_status()?.json().await?;
 
     // Filter items that are older than one hour before now. They seem to occur sometimes?
-    let too_old = Utc::now() - chrono::Duration::hours(1);
+    let too_old = Timestamp::now() - SignedDuration::from_hours(1);
     let items = root
         .data
         .into_iter()
