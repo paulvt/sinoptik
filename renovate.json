@@ -1,13 +1,25 @@
 {
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
   ],
   "osvVulnerabilityAlerts": true,
+  "lockFileMaintenance": {
+    "enabled": true
+  },
   "packageRules": [
     {
+      "matchManagers": [
+        "cargo"
+      ],
       "matchUpdateTypes": [
         "minor",
-        "patch",
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "matchUpdateTypes": [
         "pin",
         "digest"
       ],
