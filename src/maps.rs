@@ -7,11 +7,13 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 
-use chrono::serde::ts_seconds;
-use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Utc};
 use image::{
     DynamicImage, GenericImage, GenericImageView, ImageError, ImageFormat, Pixel, Rgb, Rgba,
 };
+use jiff::civil::DateTime;
+use jiff::fmt::rfc2822;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use reqwest::Url;
 use rocket::serde::Serialize;
 use rocket::tokio;
@@ -24,10 +26,6 @@ use crate::position::Position;
 /// The possible maps errors that can occur.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    /// A timestamp parse error occurred.
-    #[error("Timestamp parse error: {0}")]
-    ChronoParse(#[from] chrono::ParseError),
-
     /// A HTTP request error occurred.
     #[error("HTTP request error: {0}")]
     HttpRequest(#[from] reqwest::Error),
@@ -43,6 +41,10 @@ pub(crate) enum Error {
     /// Encountered an invalid image file path.
     #[error("Invalid image file path: {0}")]
     InvalidImagePath(String),
+
+    /// A date/time parsing or time zone conversion occurred.
+    #[error("Date/time error: {0}")]
+    Jiff(#[from] jiff::Error),
 
     /// Failed to join a task.
     #[error("Failed to join a task: {0}")]
@@ -201,7 +203,7 @@ impl Maps {
             stamp,
             POLLEN_MAP_INTERVAL,
             POLLEN_MAP_COUNT,
-            Utc::now(),
+            Timestamp::now(),
         )?;
         let coords = project(&marked_image, POLLEN_MAP_REF_POINTS, position)?;
 
@@ -224,7 +226,13 @@ impl Maps {
         let maps = self.uvi.as_ref().ok_or(Error::NoMapsYet)?;
         let image = &maps.image;
         let stamp = maps.timestamp_base;
-        let marked_image = map_at(image, stamp, UVI_MAP_INTERVAL, UVI_MAP_COUNT, Utc::now())?;
+        let marked_image = map_at(
+            image,
+            stamp,
+            UVI_MAP_INTERVAL,
+            UVI_MAP_COUNT,
+            Timestamp::now(),
+        )?;
         let coords = project(&marked_image, POLLEN_MAP_REF_POINTS, position)?;
 
         Ok(mark(marked_image, coords))
@@ -248,8 +256,8 @@ impl MapsRefresh for MapsHandle {
 
         match &maps.pollen {
             Some(pollen_maps) => {
-                Utc::now().signed_duration_since(pollen_maps.mtime)
-                    > Duration::seconds(POLLEN_MAP_COUNT as i64 * POLLEN_MAP_INTERVAL)
+                Timestamp::now().duration_since(pollen_maps.mtime)
+                    > SignedDuration::from_secs(POLLEN_MAP_COUNT as i64 * POLLEN_MAP_INTERVAL)
             }
             None => false,
         }
@@ -260,8 +268,8 @@ impl MapsRefresh for MapsHandle {
 
         match &maps.uvi {
             Some(uvi_maps) => {
-                Utc::now().signed_duration_since(uvi_maps.mtime)
-                    > Duration::seconds(UVI_MAP_COUNT as i64 * UVI_MAP_INTERVAL)
+                Timestamp::now().duration_since(uvi_maps.mtime)
+                    > SignedDuration::from_secs(UVI_MAP_COUNT as i64 * UVI_MAP_INTERVAL)
             }
             None => false,
         }
@@ -272,10 +280,7 @@ impl MapsRefresh for MapsHandle {
 
         match &maps.pollen {
             Some(pollen_maps) => {
-                Utc::now()
-                    .signed_duration_since(pollen_maps.mtime)
-                    .num_seconds()
-                    > POLLEN_INTERVAL
+                Timestamp::now().duration_since(pollen_maps.mtime).as_secs() > POLLEN_INTERVAL
             }
             None => true,
         }
@@ -286,10 +291,7 @@ impl MapsRefresh for MapsHandle {
 
         match &maps.uvi {
             Some(uvi_maps) => {
-                Utc::now()
-                    .signed_duration_since(uvi_maps.mtime)
-                    .num_seconds()
-                    > UVI_INTERVAL
+                Timestamp::now().duration_since(uvi_maps.mtime).as_secs() > UVI_INTERVAL
             }
             None => true,
         }
@@ -317,8 +319,8 @@ impl MapsRefresh for MapsHandle {
 #[serde(crate = "rocket::serde")]
 pub(crate) struct Sample {
     /// The time(stamp) of the forecast.
-    #[serde(serialize_with = "ts_seconds::serialize")]
-    pub(crate) time: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub(crate) time: Timestamp,
 
     /// The forecasted score.
     ///
@@ -329,7 +331,7 @@ pub(crate) struct Sample {
 
 impl Sample {
     #[cfg(test)]
-    pub(crate) fn new(time: DateTime<Utc>, score: u8) -> Self {
+    pub(crate) fn new(time: Timestamp, score: u8) -> Self {
         Self { time, score }
     }
 }
@@ -349,7 +351,7 @@ fn map_key_histogram() -> MapKeyHistogram {
 /// The interval is the number of seconds the timestamp is bumped for each map.
 fn sample<I: GenericImageView<Pixel = Rgba<u8>>>(
     image: &I,
-    stamp: DateTime<Utc>,
+    stamp: Timestamp,
     interval: i64,
     count: u32,
     coords: (u32, u32),
@@ -394,7 +396,7 @@ fn sample<I: GenericImageView<Pixel = Rgba<u8>>>(
             .expect("Maximum color is always a map key color") as u8;
 
         samples.push(Sample { time, score });
-        time += Duration::seconds(interval);
+        time += SignedDuration::from_secs(interval);
         offset += width;
     }
 
@@ -408,17 +410,17 @@ pub(crate) struct RetrievedMaps {
     pub(crate) image: DynamicImage,
 
     /// The date/time the image was last modified.
-    pub(crate) mtime: DateTime<Utc>,
+    pub(crate) mtime: Timestamp,
 
     /// The starting date/time the image corresponds with.
-    pub(crate) timestamp_base: DateTime<Utc>,
+    pub(crate) timestamp_base: Timestamp,
 }
 
 impl RetrievedMaps {
     #[cfg(test)]
     pub(crate) fn new(image: DynamicImage) -> Self {
-        let mtime = Utc::now();
-        let timestamp_base = Utc::now();
+        let mtime = Timestamp::now();
+        let timestamp_base = Timestamp::now();
 
         Self {
             image,
@@ -435,9 +437,9 @@ async fn retrieve_image(url: Url) -> Result<RetrievedMaps> {
         Some(mtime_header) => {
             let mtime_headr_str = mtime_header.to_str()?;
 
-            DateTime::from(DateTime::parse_from_rfc2822(mtime_headr_str)?)
+            rfc2822::parse(mtime_headr_str)?.timestamp()
         }
-        None => Utc::now(),
+        None => Timestamp::now(),
     };
 
     let timestamp_base = {
@@ -448,9 +450,9 @@ async fn retrieve_image(url: Url) -> Result<RetrievedMaps> {
         let (timestamp_str, _) = filename
             .split_once("__")
             .ok_or_else(|| Error::InvalidImagePath(path.to_owned()))?;
-        let timestamp = NaiveDateTime::parse_from_str(timestamp_str, "%Y%m%d%H%M")?;
+        let timestamp = DateTime::strptime("%Y%m%d%H%M", timestamp_str)?;
 
-        Utc.from_utc_datetime(&timestamp)
+        timestamp.to_zoned_datetime(TimeZone::UTC)?.timestamp()
     };
     let bytes = response.bytes().await?;
 
@@ -470,7 +472,7 @@ async fn retrieve_image(url: Url) -> Result<RetrievedMaps> {
 ///
 /// See [`POLLEN_BASE_URL`] for the base URL and [`retrieve_image`] for the retrieval function.
 async fn retrieve_pollen_maps() -> Result<RetrievedMaps> {
-    let timestamp = format!("{}", chrono::Local::now().format("%y%m%d%H%M"));
+    let timestamp = ZonedDateTime::now().strftime("%y%m%d%H%M").to_string();
     let mut url = Url::parse(POLLEN_BASE_URL).unwrap();
     url.query_pairs_mut().append_pair("timestamp", &timestamp);
 
@@ -482,7 +484,7 @@ async fn retrieve_pollen_maps() -> Result<RetrievedMaps> {
 ///
 /// See [`UVI_BASE_URL`] for the base URL and [`retrieve_image`] for the retrieval function.
 async fn retrieve_uvi_maps() -> Result<RetrievedMaps> {
-    let timestamp = format!("{}", chrono::Local::now().format("%y%m%d%H%M"));
+    let timestamp = ZonedDateTime::now().strftime("%y%m%d%H%M").to_string();
     let mut url = Url::parse(UVI_BASE_URL).unwrap();
     url.query_pairs_mut().append_pair("timestamp", &timestamp);
 
@@ -493,13 +495,13 @@ async fn retrieve_uvi_maps() -> Result<RetrievedMaps> {
 /// Returns the map for the given instant.
 fn map_at(
     image: &DynamicImage,
-    stamp: DateTime<Utc>,
+    stamp: Timestamp,
     interval: i64,
     count: u32,
-    instant: DateTime<Utc>,
+    instant: Timestamp,
 ) -> Result<DynamicImage> {
-    let duration = instant.signed_duration_since(stamp);
-    let offset = (duration.num_seconds() / interval) as u32;
+    let duration = instant.duration_since(stamp);
+    let offset = (duration.as_secs() / interval) as u32;
     // Check if out of bounds.
     if offset >= count {
         return Err(Error::OutOfBoundOffset(offset));

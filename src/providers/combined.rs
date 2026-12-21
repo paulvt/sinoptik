@@ -3,8 +3,7 @@
 //! This combines and collates data using the other providers.
 
 use cached::macros::cached;
-use chrono::serde::ts_seconds;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rocket::serde::Serialize;
 
 pub(crate) use super::buienradar::{self, Sample as BuienradarSample};
@@ -39,8 +38,8 @@ pub(crate) enum MergeError {
 #[serde(crate = "rocket::serde")]
 pub(crate) struct Item {
     /// The time(stamp) of the forecast.
-    #[serde(serialize_with = "ts_seconds::serialize")]
-    time: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    time: Timestamp,
 
     /// The forecasted value.
     value: f32,
@@ -48,7 +47,7 @@ pub(crate) struct Item {
 
 impl Item {
     #[cfg(test)]
-    pub(crate) fn new(time: DateTime<Utc>, value: f32) -> Self {
+    pub(crate) fn new(time: Timestamp, value: f32) -> Self {
         Self { time, value }
     }
 }
@@ -66,9 +65,9 @@ fn merge(
     let mut aqi_items = aqi_items;
 
     // Only retain samples/items that have timestamps that are at least an hour ago.
-    let now = Utc::now();
-    pollen_samples.retain(|smp| smp.time.signed_duration_since(now).num_seconds() > -3600);
-    aqi_items.retain(|item| item.time.signed_duration_since(now).num_seconds() > -3600);
+    let now = Timestamp::now();
+    pollen_samples.retain(|smp| smp.time.duration_since(now).as_secs() > -3600);
+    aqi_items.retain(|item| item.time.duration_since(now).as_secs() > -3600);
 
     // Align the iterators based on the (hourly) timestamps!
     let pollen_first_time = pollen_samples
@@ -80,26 +79,14 @@ fn merge(
         // Drain one or more pollen samples to line up.
         let idx = pollen_samples
             .iter()
-            .position(|smp| {
-                smp.time
-                    .signed_duration_since(aqi_first_time)
-                    .num_seconds()
-                    .abs()
-                    < 1800
-            })
+            .position(|smp| smp.time.duration_since(aqi_first_time).as_secs().abs() < 1800)
             .ok_or(MergeError::NoCloseAqiItemFound)?;
         pollen_samples.drain(..idx);
     } else {
         // Drain one or more AQI items to line up.
         let idx = aqi_items
             .iter()
-            .position(|item| {
-                item.time
-                    .signed_duration_since(pollen_first_time)
-                    .num_seconds()
-                    .abs()
-                    < 1800
-            })
+            .position(|item| item.time.duration_since(pollen_first_time).as_secs().abs() < 1800)
             .ok_or(MergeError::NoClosePollenItemFound)?;
         aqi_items.drain(..idx);
     }
@@ -146,22 +133,25 @@ pub(crate) async fn get(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Timelike};
+    use jiff::{tz::TimeZone, SignedDuration};
 
     use super::*;
 
     #[test]
     fn merge() {
-        let t_now = Utc::now()
-            .with_second(0)
+        let t_now = Timestamp::now()
+            .to_zoned_datetime(TimeZone::UTC)
+            .with()
+            .second(0)
+            .nanosecond(0)
+            .build()
             .unwrap()
-            .with_nanosecond(0)
-            .unwrap();
-        let t_m2 = t_now.checked_sub_signed(Duration::days(1)).unwrap();
-        let t_m1 = t_now.checked_sub_signed(Duration::hours(2)).unwrap();
-        let t_0 = t_now.checked_add_signed(Duration::minutes(12)).unwrap();
-        let t_1 = t_now.checked_add_signed(Duration::minutes(72)).unwrap();
-        let t_2 = t_now.checked_add_signed(Duration::minutes(132)).unwrap();
+            .timestamp();
+        let t_m2 = t_now.checked_sub(SignedDuration::from_hours(24)).unwrap();
+        let t_m1 = t_now.checked_sub(SignedDuration::from_hours(2)).unwrap();
+        let t_0 = t_now.checked_add(SignedDuration::from_mins(12)).unwrap();
+        let t_1 = t_now.checked_add(SignedDuration::from_mins(72)).unwrap();
+        let t_2 = t_now.checked_add(SignedDuration::from_mins(132)).unwrap();
 
         let pollen_samples = Vec::from([
             BuienradarSample::new(t_m2, 4),
@@ -196,7 +186,10 @@ mod tests {
             .iter()
             .cloned()
             .map(|mut item| {
-                item.time = item.time.checked_add_signed(Duration::hours(1)).unwrap();
+                item.time = item
+                    .time
+                    .checked_add(SignedDuration::from_hours(1))
+                    .unwrap();
                 item
             })
             .collect::<Vec<_>>();
@@ -210,7 +203,10 @@ mod tests {
             .iter()
             .cloned()
             .map(|mut item| {
-                item.time = item.time.checked_add_signed(Duration::hours(1)).unwrap();
+                item.time = item
+                    .time
+                    .checked_add(SignedDuration::from_hours(1))
+                    .unwrap();
                 item
             })
             .collect::<Vec<_>>();
@@ -235,7 +231,10 @@ mod tests {
             .iter()
             .cloned()
             .map(|mut item| {
-                item.time = item.time.checked_add_signed(Duration::hours(6)).unwrap();
+                item.time = item
+                    .time
+                    .checked_add(SignedDuration::from_hours(6))
+                    .unwrap();
                 item
             })
             .collect::<Vec<_>>();
@@ -246,7 +245,10 @@ mod tests {
             .iter()
             .cloned()
             .map(|mut item| {
-                item.time = item.time.checked_add_signed(Duration::hours(6)).unwrap();
+                item.time = item
+                    .time
+                    .checked_add(SignedDuration::from_hours(6))
+                    .unwrap();
                 item
             })
             .collect::<Vec<_>>();

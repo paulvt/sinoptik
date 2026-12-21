@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use jiff::Timestamp;
 use rocket::serde::Serialize;
 use rocket::trace::warn;
 
@@ -29,7 +30,8 @@ pub(crate) struct Forecast {
     lon: f64,
 
     /// The current time (in seconds since the UNIX epoch).
-    time: i64,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    time: Timestamp,
 
     /// The air quality index (when asked for).
     #[serde(rename = "AQI", skip_serializing_if = "Option::is_none")]
@@ -73,7 +75,7 @@ impl Forecast {
         Self {
             lat: position.lat,
             lon: position.lon,
-            time: chrono::Utc::now().timestamp(),
+            time: Timestamp::now(),
 
             ..Default::default()
         }

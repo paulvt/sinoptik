@@ -4,10 +4,10 @@
 //! and <https://www.buienradar.nl/overbuienradar/gratis-weerdata>.
 
 use cached::macros::cached;
-use chrono::serde::ts_seconds;
-use chrono::{DateTime, Datelike, NaiveTime, ParseError, TimeZone, Utc};
-use chrono_tz::{Europe, Tz};
 use csv::ReaderBuilder;
+use jiff::civil::Time;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use reqwest::Url;
 use rocket::serde::{Deserialize, Serialize};
 use rocket::trace::info;
@@ -40,8 +40,8 @@ struct Row {
 #[serde(crate = "rocket::serde", try_from = "Row")]
 pub(crate) struct Item {
     /// The time(stamp) of the forecast.
-    #[serde(serialize_with = "ts_seconds::serialize")]
-    pub(crate) time: DateTime<Utc>,
+    #[serde(with = "jiff::fmt::serde::timestamp::second::required")]
+    pub(crate) time: Timestamp,
 
     /// The forecasted value.
     ///
@@ -51,13 +51,13 @@ pub(crate) struct Item {
 
 impl Item {
     #[cfg(test)]
-    pub(crate) fn new(time: DateTime<Utc>, value: f32) -> Self {
+    pub(crate) fn new(time: Timestamp, value: f32) -> Self {
         Self { time, value }
     }
 }
 
 impl TryFrom<Row> for Item {
-    type Error = ParseError;
+    type Error = jiff::Error;
 
     fn try_from(row: Row) -> Result<Self, Self::Error> {
         let time = parse_time(&row.time)?;
@@ -71,18 +71,20 @@ impl TryFrom<Row> for Item {
 ///
 /// The provided time has the format `HH:MM` and is considered to be in the Europe/Amsterdam
 /// time zone.
-fn parse_time(t: &str) -> Result<DateTime<Utc>, ParseError> {
+fn parse_time(t: &str) -> Result<Timestamp, jiff::Error> {
     // First, get the current date in the Europe/Amsterdam time zone.
-    let today = Utc::now().with_timezone(&Europe::Amsterdam).date_naive();
+    let tz = TimeZone::get("Europe/Amsterdam")?;
+    let today = Timestamp::now().to_zoned_datetime(tz).date();
     // Then, parse the time and interpret it relative to "today".
-    let ntime = NaiveTime::parse_from_str(t, "%H:%M")?;
-    let ndtime = today.and_time(ntime);
-    // Finally, interpret the naive date/time in the Europe/Amsterdam time zone and convert it to
+    let ctime = Time::strptime("%H:%M", t)?;
+    let cdtime = today.to_datetime(ctime);
+    // Finally, interpret the civil date/time in the Europe/Amsterdam time zone and convert it to
     // the UTC time zone.
-    let ldtime = Europe::Amsterdam.from_local_datetime(&ndtime).unwrap();
-    let dtime = ldtime.with_timezone(&Utc);
+    let tz = TimeZone::get("Europe/Amsterdam")?;
+    let ldtime = cdtime.to_zoned_datetime(tz)?;
+    let time = ldtime.timestamp();
 
-    Ok(dtime)
+    Ok(time)
 }
 
 /// Converts a precipitation value into an precipitation intensity value in mm/h.
@@ -100,12 +102,20 @@ fn convert_value(v: u16) -> f32 {
 /// If in the Europe/Amsterdam time zone it is still before 0:00, all timestamps after 0:00 need to
 /// be bumped up with a day. If it is already after 0:00, all timestamps before 0:00 need to be
 /// bumped back with a day.
-fn fix_items_day_boundary(items: Vec<Item>, now: DateTime<Tz>) -> Vec<Item> {
+fn fix_items_day_boundary(items: Vec<Item>, now: Timestamp) -> Vec<Item> {
     // Use noon on the same day as "now" as a comparison moment.
-    let noon = Europe::Amsterdam
-        .with_ymd_and_hms(now.year(), now.month(), now.day(), 12, 0, 0)
-        .single()
-        .expect("Invalid date: input date is invalid or not unambiguous");
+    let tz =
+        TimeZone::get("Europe/Amsterdam").expect("Could not resolve time zone Europe/Amsterdam");
+    let noon = now
+        .to_zoned_datetime(tz)
+        .with()
+        .hour(12)
+        .minute(0)
+        .second(0)
+        .subsec_nanosecond(0)
+        .build()
+        .expect("Invalid date: input date is invalid or not unambiguous")
+        .timestamp();
 
     if now < noon {
         // It is still before noon, so bump timestamps after noon a day back.
@@ -113,7 +123,7 @@ fn fix_items_day_boundary(items: Vec<Item>, now: DateTime<Tz>) -> Vec<Item> {
             .into_iter()
             .map(|mut item| {
                 if item.time > noon {
-                    item.time -= chrono::Duration::days(1)
+                    item.time -= SignedDuration::from_hours(24)
                 }
                 item
             })
@@ -124,7 +134,7 @@ fn fix_items_day_boundary(items: Vec<Item>, now: DateTime<Tz>) -> Vec<Item> {
             .into_iter()
             .map(|mut item| {
                 if item.time < noon {
-                    item.time += chrono::Duration::days(1)
+                    item.time += SignedDuration::from_hours(24)
                 }
                 item
             })
@@ -161,7 +171,7 @@ async fn get_precipitation(position: Position) -> Result<Vec<Item>> {
         .map(|(it1, it2)| it1.time > it2.time)
         == Some(true)
     {
-        let now = Utc::now().with_timezone(&Europe::Amsterdam);
+        let now = Timestamp::now();
 
         Ok(fix_items_day_boundary(items, now))
     } else {
@@ -224,62 +234,77 @@ pub(crate) async fn get_items(position: Position, metric: Metric) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
+    use jiff::tz::TimeZone;
+
     use super::*;
 
     #[test]
     fn fix_items_day_boundary() {
-        let t_0 = Utc.with_ymd_and_hms(2024, 1, 10, 22, 0, 0).unwrap(); // 2024-1-10 22:00:00
-        let t_1 = Utc.with_ymd_and_hms(2024, 1, 10, 23, 0, 0).unwrap(); // 2024-1-10 23:00:00
-        let t_2 = Utc.with_ymd_and_hms(2024, 1, 10, 2, 0, 0).unwrap(); //  2024-1-10 2:00:00
+        let t_0 = date(2024, 1, 10)
+            .at(22, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let t_1 = date(2024, 1, 10)
+            .at(23, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let t_2 = date(2024, 1, 10)
+            .at(2, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
 
         // The first and last item are on the same day as now (at 21:55).
-        let now = Utc
-            .with_ymd_and_hms(2024, 1, 10, 21, 55, 0)
-            .unwrap()
-            .with_timezone(&Europe::Amsterdam);
+        let now = date(2024, 1, 10)
+            .at(21, 55, 0, 0)
+            .in_tz("Europe/Amsterdam")
+            .unwrap();
         let items = Vec::from([
-            Item::new(t_0, 2.9),
+            Item::new(t_0.timestamp(), 2.9),
             /* Items in between do not matter */
-            Item::new(t_1, 3.0),
+            Item::new(t_1.timestamp(), 3.0),
         ]);
         assert_eq!(
-            super::fix_items_day_boundary(items, now),
-            Vec::from([Item::new(t_0, 2.9), Item::new(t_1, 3.0)])
+            super::fix_items_day_boundary(items, now.timestamp()),
+            Vec::from([
+                Item::new(t_0.timestamp(), 2.9),
+                Item::new(t_1.timestamp(), 3.0)
+            ])
         );
 
         // The last item is on the next day (2024-1-11) with respect to now (at 21:55).
-        let now = Utc
-            .with_ymd_and_hms(2024, 1, 10, 21, 55, 0)
-            .unwrap()
-            .with_timezone(&Europe::Amsterdam);
+        let now = date(2024, 1, 10)
+            .at(21, 55, 0, 0)
+            .in_tz("Europe/Amsterdam")
+            .unwrap();
         let items = Vec::from([
-            Item::new(t_0, 2.9),
+            Item::new(t_0.timestamp(), 2.9),
             /* Items in between do not matter */
-            Item::new(t_2, 3.0),
+            Item::new(t_2.timestamp(), 3.0),
         ]);
         assert_eq!(
-            super::fix_items_day_boundary(items, now),
+            super::fix_items_day_boundary(items, now.timestamp()),
             Vec::from([
-                Item::new(t_0, 2.9),
-                Item::new(t_2.with_day(11).unwrap(), 3.0)
+                Item::new(t_0.timestamp(), 2.9),
+                Item::new(t_2.with().day(11).build().unwrap().timestamp(), 3.0)
             ])
         );
 
         // The first item is on the previous day (2024-1-9) with respect to now (at 1:55).
-        let now = Utc
-            .with_ymd_and_hms(2024, 1, 10, 1, 55, 0)
-            .unwrap()
-            .with_timezone(&Europe::Amsterdam);
+        let now = date(2024, 1, 10)
+            .at(1, 55, 0, 0)
+            .in_tz("Europe/Amsterdam")
+            .unwrap();
         let items = Vec::from([
-            Item::new(t_0, 2.9),
+            Item::new(t_0.timestamp(), 2.9),
             /* Items in between do not matter */
-            Item::new(t_2, 3.0),
+            Item::new(t_2.timestamp(), 3.0),
         ]);
         assert_eq!(
-            super::fix_items_day_boundary(items, now),
+            super::fix_items_day_boundary(items, now.timestamp()),
             Vec::from([
-                Item::new(t_0.with_day(9).unwrap(), 2.9),
-                Item::new(t_2, 3.0)
+                Item::new(t_0.with().day(9).build().unwrap().timestamp(), 2.9),
+                Item::new(t_2.timestamp(), 3.0)
             ])
         );
     }
